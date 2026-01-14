@@ -29,7 +29,7 @@ export default function DocumentVaultPage() {
             setMappingData(data);
             // Stay in CREATE mode, the component handles its own display
         } else if (data?.extractedData || (data?.signedUrl && !data.isManualRequired)) {
-            // AI Classification / Extraction Flow
+            // AI Classification / Extraction Flow (Success or Auto-verified)
             setReviewData({
                 file: { name: data.fileName, type: data.fileType },
                 previewUrl: data.signedUrl,
@@ -37,8 +37,17 @@ export default function DocumentVaultPage() {
                 uploadId: data.uploadId
             });
             setViewMode('REVIEW');
+        } else if (data?.isManualRequired && data?.signedUrl) {
+            // Fallback: AI failed or Manual Entry explicitly required (e.g. PDF)
+            setReviewData({
+                file: { name: data.fileName, type: data.fileType },
+                previewUrl: data.signedUrl,
+                extractedData: null, // No data, but we show the form
+                uploadId: data.uploadId
+            });
+            setViewMode('REVIEW');
         } else if (data?.status === 'needs_manual_entry') {
-            // Fallback
+            // Legacy Fallback
             if (data.signedUrl) {
                 setReviewData({
                     file: { name: data.fileName, type: data.fileType },
@@ -49,10 +58,9 @@ export default function DocumentVaultPage() {
                 setViewMode('REVIEW');
             } else {
                 setPendingUploadId(data.uploadId);
-                // Manual Form is displayed in CREATE mode
             }
         } else {
-            // Success (Direct upload)
+            // Success (Direct upload / CSV auto-processed)
             setRefreshKey(prev => prev + 1);
             setViewMode('LIST');
         }

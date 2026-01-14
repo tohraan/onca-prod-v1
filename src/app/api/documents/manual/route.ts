@@ -11,7 +11,7 @@ export async function POST(request: Request) {
         }
 
         const body = await request.json();
-        const { type, category, date, amount, vendor, notes, uploadId } = body;
+        const { type, category, date, amount, vendor, notes, uploadId, dynamicFields, lineItems, taxAmount, invoiceNumber, gstNumber, client } = body;
 
         // Validation
         if (!amount || !vendor || !date) {
@@ -46,6 +46,17 @@ export async function POST(request: Request) {
             }
         }
 
+        // Prepare Metadata
+        const metadata = {
+            dynamic_fields: dynamicFields || [],
+            line_items: lineItems || [],
+            tax_amount: taxAmount,
+            invoice_number: invoiceNumber,
+            gst_number: gstNumber,
+            client_name: client,
+            source: 'ai_extraction'
+        };
+
         // Insert into input_documents
         const { data, error } = await supabase
             .from('input_documents')
@@ -56,6 +67,7 @@ export async function POST(request: Request) {
                 status: 'NORMALIZED',
                 original_filename: originalFilename,
                 storage_path: storagePath,
+                metadata: metadata // Store here as well if needed, but mainly in expense/invoice
             })
             .select()
             .single();
@@ -68,39 +80,27 @@ export async function POST(request: Request) {
         }
 
         // Store actual financial record based on type
-        // Normalize type to lowercase for comparison if needed, but assuming upper/Pascal from frontend
         // Expenses
         if (type === 'HDFC Bank Statement' || type === 'Kotak Bank Statement') {
-            // Bank statements usually go via CSV mapping. 
-            // If manual entry for bank statement? Unlikely single entry.
-            // But if it is, maybe 'master_transactions'.
+            // ... handling
         } else if (type === 'INVOICE') {
             const { error: invoiceError } = await supabase
                 .from('invoices')
                 .insert({
                     org_id: profile.org_id,
-                    invoice_number: 'MANUAL-' + Date.now(), // or generate
-                    customer_name: vendor, // Vendor is usually who WE pay (if expense) or who pays US (if invoice).
-                    // If uploading "Invoice", it implies Sales Invoice? Or Bill (payable)?
-                    // "Extract invoice data: vendor...". Usually users upload BILLS they need to pay.
-                    // But 'invoices' table usually tracks SALES invoices (Receivables).
-                    // 'expenses' tracks Payables/Expenses.
-                    // Let's assume 'INVOICE' type here means "Bill to pay" -> Expense?
-                    // OR "Sales Invoice" -> Invoice.
-                    // Given the fields (vendor, category), it smells like an Expense/Bill.
-                    // But if the type is explicitly "INVOICE" selected by user...
-                    // Let's look at `confirm-mapping`.
-                    // In `confirm-mapping`, INVOICE maps to `invoices` table. EXPENSE maps to `expenses`.
-                    // I will stick to that pattern.
-
+                    invoice_number: invoiceNumber || ('MANUAL-' + Date.now()),
+                    customer_name: client || 'Unknown Client', // For Sales Invoice this is the buyer
                     issue_date: date,
                     total_amount: amount,
-                    status: 'DRAFT'
+                    status: 'DRAFT',
+                    metadata: metadata,
+                    items: lineItems?.length ? lineItems : (notes ? [{ description: notes, amount: amount }] : [])
                 });
             if (invoiceError) console.error('Error creating invoice:', invoiceError);
 
         } else {
-            // Default to Expense for 'EXPENSE', 'RECEIPT', or others
+            // Default to Expense for 'EXPENSE', 'RECEIPT'
+            // For Expense: Vendor is the Merchant
             const { error: expenseError } = await supabase
                 .from('expenses')
                 .insert({
@@ -108,11 +108,14 @@ export async function POST(request: Request) {
                     user_id: session.user.id,
                     date: date,
                     amount: amount,
-                    description: `${vendor} - ${category}`, // Merge for description
+                    description: notes || `${vendor} - ${category}`,
+                    merchant: vendor,
                     category: category,
                     status: 'PENDING',
-                    // Link to the document
-                    attachment_url: storagePath
+                    attachment_url: storagePath,
+                    metadata: metadata, // Save all dynamic fields here
+                    gst_amount: taxAmount || 0,
+                    ref_id: invoiceNumber
                 });
             if (expenseError) console.error('Error creating expense:', expenseError);
         }

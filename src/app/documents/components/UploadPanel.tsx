@@ -7,9 +7,10 @@ type UploadCategory = 'RECEIVABLE' | 'PAYABLE' | 'EXPENSE' | 'BANK_STMT';
 
 interface UploadPanelProps {
     onUploadComplete: (doc: any) => void;
+    onUploadStart?: (previewUrl: string, file: File) => void;
 }
 
-export function UploadPanel({ onUploadComplete }: UploadPanelProps) {
+export function UploadPanel({ onUploadComplete, onUploadStart }: UploadPanelProps) {
     const [activeTab, setActiveTab] = useState<UploadCategory>('RECEIVABLE');
     const [uploading, setUploading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -43,6 +44,12 @@ export function UploadPanel({ onUploadComplete }: UploadPanelProps) {
 
         setUploading(true);
         setError(null);
+
+        // Optimistic UI - Notify parent immediately
+        if (onUploadStart && !file.name.endsWith('.csv')) {
+            const previewUrl = URL.createObjectURL(file);
+            onUploadStart(previewUrl, file);
+        }
 
         const { type, category, fileType } = getDocumentTypeAndCategory(activeTab);
         const formData = new FormData();
